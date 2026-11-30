@@ -1,0 +1,142 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart Energy Monitor</title>
+  <link rel="stylesheet" href="css/dashboard.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script type="module" src="js/dashboard.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h2>⚡ Smart Energy Monitor</h2>
+      <p>Electricity Monitoring & Management</p>
+    </div>
+    <div class="top-actions">
+      <span id="deviceStatus" class="status offline">Device Offline</span>
+      <button id="logoutButton" class="logout">Logout</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="welcome">
+      <div>
+        <h1 id="greeting">Welcome!</h1>
+        <p id="userEmail">Your energy overview</p>
+      </div>
+      <p id="lastUpdated">Waiting for device data...</p>
+    </section>
+
+    <section id="wastageAlert" class="alert hidden">
+      ⚠️ Possible energy wastage: power is being consumed while no motion has been detected for the configured idle period.
+    </section>
+
+    <section id="budgetAlert" class="alert budget-alert hidden">
+      Your projected monthly bill has reached your budget limit.
+    </section>
+
+    <section class="section">
+      <h2>Live Telemetry</h2>
+      <div class="metrics">
+        <article class="metric">
+          <span>Voltage</span>
+          <strong id="voltage">-- V</strong>
+        </article>
+        <article class="metric">
+          <span>Current</span>
+          <strong id="current">-- A</strong>
+        </article>
+        <article class="metric">
+          <span>Active Power</span>
+          <strong id="power">-- W</strong>
+        </article>
+        <article class="metric">
+          <span>Today's Energy</span>
+          <strong id="todayEnergy">-- kWh</strong>
+        </article>
+        <article class="metric">
+          <span>PIR Motion</span>
+          <strong id="motion">--</strong>
+        </article>
+        <article class="metric">
+          <span>Latest Reading</span>
+          <strong id="readingTime">--</strong>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Electricity Bill Estimation</h2>
+      <div class="metrics">
+        <article class="metric">
+          <span>Month-to-date Energy</span>
+          <strong id="monthEnergy">0 kWh</strong>
+        </article>
+        <article class="metric">
+          <span>Estimated Current Bill</span>
+          <strong id="currentBill">₹0</strong>
+        </article>
+        <article class="metric">
+          <span>Projected Month-end Bill</span>
+          <strong id="projectedBill">₹0</strong>
+        </article>
+      </div>
+      <div class="budget-track">
+        <div id="budgetFill"></div>
+      </div>
+      <p id="budgetText">Budget: ₹1500</p>
+    </section>
+
+    <section class="section">
+      <h2>Energy Analytics</h2>
+      <div class="chart-card">
+        <canvas id="energyChart"></canvas>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Device & Alert Settings</h2>
+      <form id="settingsForm" class="settings-grid">
+        <label>Monthly Budget (₹)
+          <input id="budgetInput" type="number" min="0" step="1" value="1500" required>
+        </label>
+        <label>Tariff Rate (₹ per kWh)
+          <input id="tariffInput" type="number" min="0" step="0.01" value="5" required>
+        </label>
+        <label>Wastage Power Threshold (W)
+          <input id="thresholdInput" type="number" min="0" step="1" value="20" required>
+        </label>
+        <label>Idle Timeout (minutes)
+          <input id="idleInput" type="number" min="1" max="1440" value="10" required>
+        </label>
+        <button type="submit">Save Settings</button>
+      </form>
+      <p id="settingsMessage" class="small-message"></p>
+    </section>
+
+    <section class="section">
+      <h2>Recent Telemetry History</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Voltage</th>
+              <th>Current</th>
+              <th>Power</th>
+              <th>Motion</th>
+              <th>Energy Δ</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody">
+            <tr><td colspan="6">No readings received yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
