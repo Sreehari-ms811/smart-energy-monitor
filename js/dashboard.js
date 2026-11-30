@@ -1,4 +1,3 @@
-
 import { supabase, pageURL } from "./supabase.js";
 
 // ============================================
@@ -11,6 +10,7 @@ let currentUser = null;
 let chart = null;
 let readings = [];
 let refreshTimer = null;
+let isRefreshing = false;
 
 let settings = {
     monthly_budget: 1500,
@@ -20,7 +20,7 @@ let settings = {
 };
 
 // ============================================
-// HELPER FUNCTIONS
+// HELPERS
 // ============================================
 
 function money(value) {
@@ -37,6 +37,7 @@ function formatDateTime(value) {
 
 function showSettingsMessage(message, error = false) {
     $("settingsMessage").textContent = message;
+
     $("settingsMessage").style.color =
         error ? "#c0392b" : "#176b45";
 }
@@ -57,11 +58,36 @@ function showNoReadings() {
     $("voltage").textContent = "-- V";
     $("current").textContent = "-- A";
     $("power").textContent = "-- W";
-    $("todayEnergy").textContent = "-- kWh";
     $("motion").textContent = "--";
     $("readingTime").textContent = "--";
-    $("lastUpdated").textContent = "Waiting for device data...";
+
+    $("lastUpdated").textContent =
+        "Waiting for device data...";
+
     $("wastageAlert").classList.add("hidden");
+}
+
+// Returns the start of today and this month in the
+// browser's local timezone, as ISO timestamps.
+
+function getLocalDayStart() {
+    const now = new Date();
+
+    return new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate()
+    ).toISOString();
+}
+
+function getLocalMonthStart() {
+    const now = new Date();
+
+    return new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        1
+    ).toISOString();
 }
 
 // ============================================
@@ -75,11 +101,15 @@ async function checkUser() {
     } = await supabase.auth.getUser();
 
     if (error || !user) {
+        console.error("Authentication error:", error);
+
         window.location.replace(pageURL("index.html"));
+
         return false;
     }
 
     currentUser = user;
+
     return true;
 }
 
@@ -116,8 +146,11 @@ function displayGreeting() {
         greeting = "Good Night";
     }
 
-    $("greeting").textContent = greeting + ", " + name + "!";
-    $("userEmail").textContent = currentUser.email || "";
+    $("greeting").textContent =
+        greeting + ", " + name + "!";
+
+    $("userEmail").textContent =
+        currentUser.email || "";
 }
 
 // ============================================
@@ -133,7 +166,12 @@ async function loadSettings() {
 
     if (error) {
         console.error("Settings loading error:", error);
-        showSettingsMessage(error.message, true);
+
+        showSettingsMessage(
+            "Could not load settings: " + error.message,
+            true
+        );
+
         return;
     }
 
@@ -146,10 +184,17 @@ async function loadSettings() {
         };
     }
 
-    $("budgetInput").value = settings.monthly_budget;
-    $("tariffInput").value = settings.tariff_rate;
-    $("thresholdInput").value = settings.wastage_threshold_w;
-    $("idleInput").value = settings.idle_timeout_minutes;
+    $("budgetInput").value =
+        settings.monthly_budget;
+
+    $("tariffInput").value =
+        settings.tariff_rate;
+
+    $("thresholdInput").value =
+        settings.wastage_threshold_w;
+
+    $("idleInput").value =
+        settings.idle_timeout_minutes;
 }
 
 async function saveSettings(event) {
@@ -164,42 +209,61 @@ async function saveSettings(event) {
 
     const values = Object.values(newSettings);
 
-    if (values.some((value) => !Number.isFinite(value) || value < 0)) {
+    if (
+        values.some(
+            (value) => !Number.isFinite(value) || value < 0
+        )
+    ) {
         showSettingsMessage(
             "Please enter valid non-negative numbers.",
             true
         );
+
         return;
     }
 
     if (
-        newSettings.idle_timeout_minutes < 1 ||
         !Number.isInteger(newSettings.idle_timeout_minutes) ||
+        newSettings.idle_timeout_minutes < 1 ||
         newSettings.idle_timeout_minutes > 1440
     ) {
         showSettingsMessage(
-            "Idle timeout must be a whole number between 1 and 1440 minutes.",
+            "Idle timeout must be between 1 and 1440 minutes.",
             true
         );
+
         return;
     }
 
     const { error } = await supabase
         .from("energy_settings")
-        .upsert({
-            user_id: currentUser.id,
-            ...newSettings,
-            updated_at: new Date().toISOString()
-        });
+        .upsert(
+            {
+                user_id: currentUser.id,
+                ...newSettings,
+                updated_at: new Date().toISOString()
+            },
+            {
+                onConflict: "user_id"
+            }
+        );
 
     if (error) {
-        showSettingsMessage(error.message, true);
+        console.error("Settings save error:", error);
+
+        showSettingsMessage(
+            "Could not save settings: " + error.message,
+            true
+        );
+
         return;
     }
 
     settings = newSettings;
 
-    showSettingsMessage("Settings saved successfully.");
+    showSettingsMessage(
+        "Settings saved successfully."
+    );
 
     await updateDashboard();
 }
@@ -225,6 +289,13 @@ async function loadReadings() {
 
     if (error) {
         console.error("Reading load error:", error);
+
+        $("lastUpdated").textContent =
+            "Unable to load readings. Check Console.";
+
+        $("historyBody").innerHTML =
+            '<tr><td colspan="6">Could not load readings.</td></tr>';
+
         return;
     }
 
@@ -234,88 +305,126 @@ async function loadReadings() {
 }
 
 // ============================================
-// TODAY'S ENERGY
+// ENERGY TOTALS
 // ============================================
 
-async function updateTodayEnergy() {
-    const { data, error } = await supabase.rpc(
-        "get_today_energy"
-    );
+// Reads energy_kwh values directly from energy_readings.
+// This avoids depending on custom PostgreSQL RPC functions.
 
-    if (error) {
-        console.error("Today's energy error:", error);
-        $("todayEnergy").textContent = "Unavailable";
-        return;
+async function calculateEnergy(startDate, endDate) {
+    let total = 0;
+    let offset = 0;
+    const pageSize = 1000;
+
+    while (true) {
+        const { data, error } = await supabase
+            .from("energy_readings")
+            .select("energy_kwh")
+            .eq("user_id", currentUser.id)
+            .gte("created_at", startDate)
+            .lt("created_at", endDate)
+            .order("created_at", { ascending: true })
+            .range(offset, offset + pageSize - 1);
+
+        if (error) {
+            throw error;
+        }
+
+        const rows = data || [];
+
+        for (const row of rows) {
+            total += Number(row.energy_kwh || 0);
+        }
+
+        if (rows.length < pageSize) {
+            break;
+        }
+
+        offset += pageSize;
     }
 
-    $("todayEnergy").textContent =
-        Number(data || 0).toFixed(4) + " kWh";
+    return total;
 }
 
 // ============================================
-// MONTHLY ENERGY AND BILL
+// TODAY'S ENERGY AND MONTHLY BILL
 // ============================================
 
-async function updateBilling() {
-    const { data, error } = await supabase.rpc(
-        "get_month_energy"
-    );
+async function updateEnergyAndBilling() {
+    const now = new Date();
 
-    if (error) {
-        console.error("Monthly energy error:", error);
+    const todayStart = getLocalDayStart();
+    const monthStart = getLocalMonthStart();
+    const endDate = now.toISOString();
+
+    try {
+        const [todayUnits, monthUnits] = await Promise.all([
+            calculateEnergy(todayStart, endDate),
+            calculateEnergy(monthStart, endDate)
+        ]);
+
+        $("todayEnergy").textContent =
+            todayUnits.toFixed(6) + " kWh";
+
+        $("monthEnergy").textContent =
+            monthUnits.toFixed(6) + " kWh";
+
+        // Flat-tariff estimate, not an official utility bill.
+        const currentBill =
+            monthUnits * settings.tariff_rate;
+
+        const daysElapsed = now.getDate();
+
+        const daysInMonth = new Date(
+            now.getFullYear(),
+            now.getMonth() + 1,
+            0
+        ).getDate();
+
+        const projectedBill =
+            daysElapsed > 0
+                ? (currentBill / daysElapsed) * daysInMonth
+                : 0;
+
+        $("currentBill").textContent =
+            money(currentBill);
+
+        $("projectedBill").textContent =
+            money(projectedBill);
+
+        $("budgetText").textContent =
+            "Monthly budget: " +
+            money(settings.monthly_budget);
+
+        const percentage =
+            settings.monthly_budget > 0
+                ? Math.min(
+                    (projectedBill / settings.monthly_budget) * 100,
+                    100
+                )
+                : 0;
+
+        $("budgetFill").style.width =
+            percentage + "%";
+
+        const budgetExceeded =
+            settings.monthly_budget > 0 &&
+            projectedBill >= settings.monthly_budget;
+
+        $("budgetAlert").classList.toggle(
+            "hidden",
+            !budgetExceeded
+        );
+
+    } catch (error) {
+        console.error("Energy calculation error:", error);
+
+        $("todayEnergy").textContent = "Unavailable";
         $("monthEnergy").textContent = "Unavailable";
-        return;
+
+        $("currentBill").textContent = "Unavailable";
+        $("projectedBill").textContent = "Unavailable";
     }
-
-    const units = Number(data || 0);
-
-    // Estimated bill using the configured flat tariff.
-    const currentBill = units * settings.tariff_rate;
-
-    const today = new Date();
-    const daysElapsed = today.getDate();
-
-    const daysInMonth = new Date(
-        today.getFullYear(),
-        today.getMonth() + 1,
-        0
-    ).getDate();
-
-    const projectedBill =
-        daysElapsed > 0
-            ? (currentBill / daysElapsed) * daysInMonth
-            : 0;
-
-    $("monthEnergy").textContent =
-        units.toFixed(4) + " kWh";
-
-    $("currentBill").textContent =
-        money(currentBill);
-
-    $("projectedBill").textContent =
-        money(projectedBill);
-
-    $("budgetText").textContent =
-        "Monthly budget: " + money(settings.monthly_budget);
-
-    const percentage =
-        settings.monthly_budget > 0
-            ? Math.min(
-                (projectedBill / settings.monthly_budget) * 100,
-                100
-            )
-            : 0;
-
-    $("budgetFill").style.width = percentage + "%";
-
-    const budgetExceeded =
-        settings.monthly_budget > 0 &&
-        projectedBill >= settings.monthly_budget;
-
-    $("budgetAlert").classList.toggle(
-        "hidden",
-        !budgetExceeded
-    );
 }
 
 // ============================================
@@ -332,22 +441,17 @@ function updateWastageAlert() {
 
     const latest = readings[0];
 
-    const power = Number(latest.power || 0);
+    const powerValue = Number(latest.power || 0);
 
-    // No wastage warning when motion is currently detected.
     if (latest.motion === true) {
         alert.classList.add("hidden");
         return;
     }
 
-    // Find the most recent reading that detected motion.
     const mostRecentMotion = readings.find(
         (reading) => reading.motion === true
     );
 
-    // If motion was detected, idle duration starts after that.
-    // Otherwise, use the oldest available reading as the
-    // beginning of the observed no-motion period.
     const noMotionStart = mostRecentMotion
         ? new Date(mostRecentMotion.created_at).getTime()
         : new Date(
@@ -361,7 +465,7 @@ function updateWastageAlert() {
         settings.idle_timeout_minutes * 60 * 1000;
 
     const possibleWastage =
-        power >= settings.wastage_threshold_w &&
+        powerValue >= settings.wastage_threshold_w &&
         idleDuration >= requiredIdleDuration;
 
     alert.classList.toggle(
@@ -382,6 +486,7 @@ function updateHistory() {
     if (readings.length === 0) {
         body.innerHTML =
             '<tr><td colspan="6">No readings received yet.</td></tr>';
+
         return;
     }
 
@@ -399,7 +504,9 @@ function updateHistory() {
 
         values.forEach((value) => {
             const cell = document.createElement("td");
+
             cell.textContent = value;
+
             row.appendChild(cell);
         });
 
@@ -414,6 +521,11 @@ function updateHistory() {
 function updateChart() {
     const canvas = $("energyChart");
 
+    if (!window.Chart) {
+        console.error("Chart.js has not loaded.");
+        return;
+    }
+
     const chartReadings = [...readings]
         .reverse()
         .slice(-30);
@@ -427,11 +539,12 @@ function updateChart() {
     );
 
     if (!chart) {
-        chart = new Chart(canvas, {
+        chart = new window.Chart(canvas, {
             type: "line",
 
             data: {
                 labels,
+
                 datasets: [{
                     label: "Power Consumption (W)",
                     data: powerValues,
@@ -455,6 +568,7 @@ function updateChart() {
                 scales: {
                     y: {
                         beginAtZero: true,
+
                         title: {
                             display: true,
                             text: "Power (Watts)"
@@ -475,12 +589,15 @@ function updateChart() {
     }
 
     chart.data.labels = labels;
-    chart.data.datasets[0].data = powerValues;
+
+    chart.data.datasets[0].data =
+        powerValues;
+
     chart.update();
 }
 
 // ============================================
-// UPDATE ALL DASHBOARD COMPONENTS
+// UPDATE DASHBOARD
 // ============================================
 
 async function updateDashboard() {
@@ -496,14 +613,15 @@ async function updateDashboard() {
         const readingAge =
             Date.now() - lastReadingTime;
 
-        // Device is considered online if its last reading
-        // arrived within the last 60 seconds.
+        // A device is considered online if it sent
+        // a reading within the last 60 seconds.
         const online = readingAge <= 60000;
 
         setDeviceStatus(online);
 
         $("lastUpdated").textContent =
-            "Last update: " + formatDateTime(latest.created_at);
+            "Last update: " +
+            formatDateTime(latest.created_at);
 
         $("readingTime").textContent =
             formatTime(latest.created_at);
@@ -521,8 +639,7 @@ async function updateDashboard() {
             latest.motion ? "Detected" : "Not detected";
     }
 
-    await updateTodayEnergy();
-    await updateBilling();
+    await updateEnergyAndBilling();
 
     updateWastageAlert();
     updateHistory();
@@ -536,6 +653,7 @@ async function updateDashboard() {
 function subscribeToReadings() {
     supabase
         .channel("energy-readings-" + currentUser.id)
+
         .on(
             "postgres_changes",
             {
@@ -548,6 +666,7 @@ function subscribeToReadings() {
                 await loadReadings();
             }
         )
+
         .subscribe((status) => {
             console.log("Realtime status:", status);
         });
@@ -558,32 +677,49 @@ function subscribeToReadings() {
 // ============================================
 
 async function initializeDashboard() {
-    const authenticated = await checkUser();
+    try {
+        const authenticated = await checkUser();
 
-    if (!authenticated) return;
+        if (!authenticated) {
+            return;
+        }
 
-    displayGreeting();
+        displayGreeting();
 
-    $("settingsForm").addEventListener(
-        "submit",
-        saveSettings
-    );
+        $("settingsForm").addEventListener(
+            "submit",
+            saveSettings
+        );
 
-    $("logoutButton").addEventListener(
-        "click",
-        logout
-    );
+        $("logoutButton").addEventListener(
+            "click",
+            logout
+        );
 
-    await loadSettings();
-    await loadReadings();
+        await loadSettings();
+        await loadReadings();
 
-    subscribeToReadings();
+        subscribeToReadings();
 
-    // Refresh readings periodically in case Realtime
-    // temporarily disconnects.
-    refreshTimer = setInterval(() => {
-        loadReadings();
-    }, 15000);
+        // Refresh periodically in case Realtime disconnects.
+        refreshTimer = setInterval(async () => {
+            if (isRefreshing) return;
+
+            isRefreshing = true;
+
+            try {
+                await loadReadings();
+            } finally {
+                isRefreshing = false;
+            }
+        }, 15000);
+
+    } catch (error) {
+        console.error("Dashboard initialization failed:", error);
+
+        $("lastUpdated").textContent =
+            "Dashboard initialization failed. Check Console.";
+    }
 }
 
 initializeDashboard();
