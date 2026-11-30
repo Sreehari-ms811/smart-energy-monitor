@@ -1,72 +1,65 @@
 
-import { supabase } from "./supabase.js";
+import { supabase, pageURL } from "./supabase.js";
 
 const form = document.getElementById("updateForm");
-const button = document.getElementById("updateBtn");
-const message = document.getElementById("authMessage");
+const message = document.getElementById("message");
 
-let recoverySessionReady = false;
+let recoveryReady = false;
 
-async function initializeRecovery() {
-    const { data: { session } } = await supabase.auth.getSession();
-
-    if (session) {
-        recoverySessionReady = true;
-        return;
-    }
-
-    // Supabase may deliver a recovery event after the page loads.
-    supabase.auth.onAuthStateChange((event, session) => {
-        if (event === "PASSWORD_RECOVERY" && session) {
-            recoverySessionReady = true;
-        }
-    });
+function show(text, error = false) {
+    message.textContent = text;
+    message.style.color = error ? "#c0392b" : "#176b45";
 }
 
-await initializeRecovery();
+// Listen for the recovery session created by the email link.
+supabase.auth.onAuthStateChange((event, session) => {
+    if (event === "PASSWORD_RECOVERY" && session) {
+        recoveryReady = true;
+        show("Choose your new password.");
+    }
+});
 
-form.addEventListener("submit", async event => {
+const { data: { session } } = await supabase.auth.getSession();
+
+if (session) {
+    recoveryReady = true;
+    show("Choose your new password.");
+} else {
+    show("Open this page using the password reset link in your email.", true);
+}
+
+form.addEventListener("submit", async (event) => {
     event.preventDefault();
 
     const password = document.getElementById("password").value;
-    const confirmPassword =
-        document.getElementById("confirmPassword").value;
+    const confirmPassword = document.getElementById("confirmPassword").value;
+
+    if (!recoveryReady) {
+        show("Your reset session is missing or expired. Request another link.", true);
+        return;
+    }
 
     if (password.length < 8) {
-        message.textContent = "Password must be at least 8 characters.";
-        message.className = "message error";
+        show("Password must be at least 8 characters.", true);
         return;
     }
 
     if (password !== confirmPassword) {
-        message.textContent = "Passwords do not match.";
-        message.className = "message error";
+        show("Passwords do not match.", true);
         return;
     }
-
-    if (!recoverySessionReady) {
-        message.textContent =
-            "Your reset link is invalid or expired. Please request a new one.";
-        message.className = "message error";
-        return;
-    }
-
-    button.disabled = true;
-    button.textContent = "Updating...";
 
     const { error } = await supabase.auth.updateUser({ password });
 
     if (error) {
-        message.textContent = error.message;
-        message.className = "message error";
-        button.disabled = false;
-        button.textContent = "Update Password";
+        show(error.message, true);
         return;
     }
 
-    message.textContent = "Password updated successfully! Please log in.";
-    message.className = "message success";
-
     await supabase.auth.signOut();
-    button.textContent = "Updated";
+    show("Password updated successfully. Redirecting to login...");
+
+    setTimeout(() => {
+        window.location.replace(pageURL("index.html"));
+    }, 1500);
 });
