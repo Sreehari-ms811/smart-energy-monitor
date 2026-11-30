@@ -1,94 +1,74 @@
 
-import { supabase } from "./supabase.js";
+import { supabase, pageURL } from "./supabase.js";
 
-function showMessage(message, type = "error") {
-    const element = document.getElementById("authMessage");
-    if (!element) return;
+const message = document.getElementById("message");
 
-    element.textContent = message;
-    element.className = `message ${type}`;
+function showMessage(text, error = false) {
+    if (!message) return;
+    message.textContent = text;
+    message.style.color = error ? "#c0392b" : "#176b45";
 }
 
-// LOGIN
 const loginForm = document.getElementById("loginForm");
 
 if (loginForm) {
-    loginForm.addEventListener("submit", async event => {
+    loginForm.addEventListener("submit", async (event) => {
         event.preventDefault();
-
-        const button = document.getElementById("loginBtn");
-        button.disabled = true;
-        button.textContent = "Signing in...";
 
         const email = document.getElementById("email").value.trim();
         const password = document.getElementById("password").value;
 
-        const { data, error } = await supabase.auth.signInWithPassword({
+        showMessage("Signing in...");
+
+        const { error } = await supabase.auth.signInWithPassword({
             email,
             password
         });
 
         if (error) {
-            showMessage(error.message);
-            button.disabled = false;
-            button.textContent = "Login";
+            showMessage(error.message, true);
             return;
         }
 
-        window.location.replace("dashboard.html");
+        window.location.replace(pageURL("dashboard.html"));
     });
 }
 
-// SIGNUP
 const signupForm = document.getElementById("signupForm");
 
 if (signupForm) {
-    signupForm.addEventListener("submit", async event => {
+    signupForm.addEventListener("submit", async (event) => {
         event.preventDefault();
 
-        const button = document.getElementById("signupBtn");
+        const fullName = document.getElementById("fullName").value.trim();
         const email = document.getElementById("email").value.trim();
         const password = document.getElementById("password").value;
-        const confirmPassword =
-            document.getElementById("confirmPassword").value;
 
         if (password.length < 8) {
-            showMessage("Password must contain at least 8 characters.");
+            showMessage("Password must contain at least 8 characters.", true);
             return;
         }
 
-        if (password !== confirmPassword) {
-            showMessage("Passwords do not match.");
-            return;
-        }
-
-        button.disabled = true;
-        button.textContent = "Creating account...";
+        showMessage("Creating your account...");
 
         const { data, error } = await supabase.auth.signUp({
             email,
             password,
             options: {
-                emailRedirectTo: window.location.origin + "/index.html"
+                data: { full_name: fullName },
+                emailRedirectTo: pageURL("index.html")
             }
         });
 
         if (error) {
-            showMessage(error.message);
-            button.disabled = false;
-            button.textContent = "Create Account";
+            showMessage(error.message, true);
             return;
         }
 
         if (data.session) {
-            window.location.replace("dashboard.html");
+            window.location.replace(pageURL("dashboard.html"));
         } else {
-            showMessage(
-                "Account created! Check your email to confirm your account.",
-                "success"
-            );
-            button.disabled = false;
-            button.textContent = "Create Account";
+            showMessage("Account created! Check your email to verify your account.");
         }
     });
 }
