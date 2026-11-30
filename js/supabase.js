@@ -12,8 +12,9 @@ export const supabase = createClient(
     SUPABASE_PUBLISHABLE_KEY
 );
 
-// Works with both localhost and your GitHub Pages repository URL.
-export const BASE_PATH = new URL(".", window.location.href).href;
+// Supports localhost and GitHub Pages repository paths.
+export const BASE_PATH =
+    new URL(".", window.location.href).href;
 
 export function pageURL(page) {
     return new URL(page, BASE_PATH).href;
