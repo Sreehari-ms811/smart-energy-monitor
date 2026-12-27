@@ -1,3 +1,4 @@
+
 import { supabase, pageURL } from "./supabase.js";
 
 // ============================================
@@ -12,11 +13,16 @@ let readings = [];
 let refreshTimer = null;
 let isRefreshing = false;
 
+// Motion history tracking
+let lastMotionAt = null;
+let firstReadingAt = null;
+let motionHistoryAvailable = false;
+
 let settings = {
     monthly_budget: 1500,
     tariff_rate: 5,
     wastage_threshold_w: 20,
-    idle_timeout_minutes: 10
+    idle_timeout_minutes: 15
 };
 
 // ============================================
@@ -67,8 +73,8 @@ function showNoReadings() {
     $("wastageAlert").classList.add("hidden");
 }
 
-// Returns the start of today and this month in the
-// browser's local timezone, as ISO timestamps.
+// Returns the start of today and this month
+// in the browser's local timezone.
 
 function getLocalDayStart() {
     const now = new Date();
@@ -197,6 +203,10 @@ async function loadSettings() {
         settings.idle_timeout_minutes;
 }
 
+// ============================================
+// SAVE SETTINGS
+// ============================================
+
 async function saveSettings(event) {
     event.preventDefault();
 
@@ -228,7 +238,7 @@ async function saveSettings(event) {
         newSettings.idle_timeout_minutes > 1440
     ) {
         showSettingsMessage(
-            "Idle timeout must be between 1 and 1440 minutes.",
+            "No-motion timeout must be between 1 and 1440 minutes.",
             true
         );
 
@@ -301,6 +311,48 @@ async function loadReadings() {
 
     readings = data || [];
 
+    // Fetch motion history and first-ever reading.
+    // This supports timeouts up to 24 hours.
+
+    const [motionResult, firstResult] = await Promise.all([
+
+        supabase
+            .from("energy_readings")
+            .select("created_at")
+            .eq("user_id", currentUser.id)
+            .eq("motion", true)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+
+        supabase
+            .from("energy_readings")
+            .select("created_at")
+            .eq("user_id", currentUser.id)
+            .order("created_at", { ascending: true })
+            .limit(1)
+            .maybeSingle()
+
+    ]);
+
+    if (motionResult.error || firstResult.error) {
+        console.error(
+            "Motion history error:",
+            motionResult.error || firstResult.error
+        );
+
+        motionHistoryAvailable = false;
+
+    } else {
+        lastMotionAt =
+            motionResult.data?.created_at || null;
+
+        firstReadingAt =
+            firstResult.data?.created_at || null;
+
+        motionHistoryAvailable = true;
+    }
+
     await updateDashboard();
 }
 
@@ -309,7 +361,6 @@ async function loadReadings() {
 // ============================================
 
 // Reads energy_kwh values directly from energy_readings.
-// This avoids depending on custom PostgreSQL RPC functions.
 
 async function calculateEnergy(startDate, endDate) {
     let total = 0;
@@ -370,6 +421,7 @@ async function updateEnergyAndBilling() {
             monthUnits.toFixed(6) + " kWh";
 
         // Flat-tariff estimate, not an official utility bill.
+
         const currentBill =
             monthUnits * settings.tariff_rate;
 
@@ -434,29 +486,51 @@ async function updateEnergyAndBilling() {
 function updateWastageAlert() {
     const alert = $("wastageAlert");
 
-    if (readings.length === 0) {
+    if (
+        readings.length === 0 ||
+        !motionHistoryAvailable
+    ) {
         alert.classList.add("hidden");
         return;
     }
 
     const latest = readings[0];
 
-    const powerValue = Number(latest.power || 0);
+    const latestReadingTime =
+        new Date(latest.created_at).getTime();
 
-    if (latest.motion === true) {
+    // Device must be actively reporting.
+
+    const readingAge =
+        Date.now() - latestReadingTime;
+
+    if (readingAge > 60000) {
         alert.classList.add("hidden");
         return;
     }
 
-    const mostRecentMotion = readings.find(
-        (reading) => reading.motion === true
-    );
+    const powerValue =
+        Number(latest.power || 0);
 
-    const noMotionStart = mostRecentMotion
-        ? new Date(mostRecentMotion.created_at).getTime()
-        : new Date(
-            readings[readings.length - 1].created_at
-        ).getTime();
+    // Power must be above the configured threshold.
+
+    if (powerValue <= settings.wastage_threshold_w) {
+        alert.classList.add("hidden");
+        return;
+    }
+
+    // Find the beginning of the current no-motion period.
+
+    const noMotionStart = lastMotionAt
+        ? new Date(lastMotionAt).getTime()
+        : firstReadingAt
+            ? new Date(firstReadingAt).getTime()
+            : null;
+
+    if (!noMotionStart) {
+        alert.classList.add("hidden");
+        return;
+    }
 
     const idleDuration =
         Date.now() - noMotionStart;
@@ -465,7 +539,6 @@ function updateWastageAlert() {
         settings.idle_timeout_minutes * 60 * 1000;
 
     const possibleWastage =
-        powerValue >= settings.wastage_threshold_w &&
         idleDuration >= requiredIdleDuration;
 
     alert.classList.toggle(
@@ -604,6 +677,7 @@ async function updateDashboard() {
     if (readings.length === 0) {
         setDeviceStatus(false);
         showNoReadings();
+
     } else {
         const latest = readings[0];
 
@@ -613,8 +687,9 @@ async function updateDashboard() {
         const readingAge =
             Date.now() - lastReadingTime;
 
-        // A device is considered online if it sent
-        // a reading within the last 60 seconds.
+        // Device is online if a reading arrived
+        // within the last 60 seconds.
+
         const online = readingAge <= 60000;
 
         setDeviceStatus(online);
@@ -702,6 +777,7 @@ async function initializeDashboard() {
         subscribeToReadings();
 
         // Refresh periodically in case Realtime disconnects.
+
         refreshTimer = setInterval(async () => {
             if (isRefreshing) return;
 
@@ -712,6 +788,7 @@ async function initializeDashboard() {
             } finally {
                 isRefreshing = false;
             }
+
         }, 15000);
 
     } catch (error) {
