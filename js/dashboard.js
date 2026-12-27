@@ -342,7 +342,7 @@ async function loadTodayReadings() {
     } catch (error) {
         console.error("Today's reading load error:", error);
         $("lastUpdated").textContent = "Unable to load today's readings.";
-        $("historyBody").innerHTML = "<tr><td colspan=\"6\">Could not load today's readings.</td></tr>";
+        $("historyBody").innerHTML ='<tr><td colspan="7">Could not load today\'s readings.</td></tr>';
     }
 }
 
