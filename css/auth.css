@@ -1,14 +1,19 @@
 
-/* ==============================
-   AUTHENTICATION PAGE STYLES
-   Login / Signup / Reset Password
-============================== */
+/* =====================================
+   SMART ENERGY MONITOR
+   Authentication Styles
+   Login | Signup | Reset | Update
+===================================== */
+
+/* Global Reset */
 
 * {
     margin: 0;
     padding: 0;
     box-sizing: border-box;
 }
+
+/* Page Background */
 
 body {
     min-height: 100vh;
@@ -21,7 +26,7 @@ body {
     color: #0b2b26;
 }
 
-/* Authentication Card */
+/* Main Authentication Card */
 
 .auth-card {
     width: 100%;
@@ -44,6 +49,7 @@ h1 {
     text-align: center;
     font-size: 27px;
     margin-bottom: 9px;
+    color: #123d2b;
 }
 
 .subtitle {
@@ -63,7 +69,7 @@ label {
     margin: 17px 0 7px;
 }
 
-/* Form Inputs */
+/* Input Fields */
 
 input {
     width: 100%;
@@ -72,6 +78,7 @@ input {
     border-radius: 8px;
     outline: none;
     font-size: 14px;
+    font-family: inherit;
     background: #ffffff;
     color: #19352b;
     transition: 0.2s;
@@ -80,6 +87,22 @@ input {
 input:focus {
     border-color: #39845b;
     box-shadow: 0 0 0 3px rgba(57, 132, 91, 0.12);
+}
+
+input::placeholder {
+    color: #a0aaa3;
+}
+
+/* Forgot Password */
+
+.forgot-row {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 12px;
+}
+
+.forgot-row a {
+    font-size: 13px;
 }
 
 /* Buttons */
@@ -94,8 +117,9 @@ button {
     color: #ffffff;
     font-size: 15px;
     font-weight: 600;
+    font-family: inherit;
     cursor: pointer;
-    transition: 0.2s;
+    transition: background 0.2s;
 }
 
 button:hover:not(:disabled) {
@@ -116,29 +140,38 @@ a {
 }
 
 a:hover {
+    color: #105535;
     text-decoration: underline;
 }
 
-/* Supporting Text */
+/* Login / Signup Navigation */
 
-.auth-footer {
-    margin-top: 22px;
+.switch-link {
+    margin-top: 24px;
     text-align: center;
     color: #64756c;
     font-size: 13px;
     line-height: 1.6;
 }
 
+/* Authentication Messages */
+
+.message {
+    margin-top: 13px;
+    font-size: 13px;
+    line-height: 1.5;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+/* Optional Error / Success Message Classes */
+
 .error-message {
     color: #b42318;
-    font-size: 13px;
-    margin-top: 12px;
 }
 
 .success-message {
     color: #176b45;
-    font-size: 13px;
-    margin-top: 12px;
 }
 
 /* Mobile Responsive */
@@ -149,10 +182,15 @@ a:hover {
     }
 
     .auth-card {
-        padding: 27px 22px;
+        padding: 28px 22px;
+        border-radius: 14px;
     }
 
     h1 {
         font-size: 24px;
+    }
+
+    .brand-icon {
+        font-size: 32px;
     }
 }
