@@ -6,7 +6,6 @@ import { supabase, pageURL } from "./supabase.js";
 const $ = (id) => document.getElementById(id);
 const IST = "Asia/Kolkata";
 const IST_OFFSET_MINUTES = 330;
-const HISTORY_PAGE_SIZE = 100;
 const QUERY_PAGE_SIZE = 1000;
 
 let currentUser = null;
@@ -15,7 +14,6 @@ let readings = [];
 let calendarUsage = new Map();
 let calendarMonths = [];
 let selectedDayKey = null;
-let historyPage = 0;
 let refreshTimer = null;
 let midnightTimer = null;
 let isRefreshing = false;
@@ -23,6 +21,8 @@ let currentISTDayKey = getISTDateKey(new Date());
 let lastMotionAt = null;
 let firstReadingAt = null;
 let motionHistoryAvailable = false;
+let historyIntervalValue = 1;
+let historyIntervalUnit = "minutes";
 
 let settings = {
     monthly_budget: 1500,
@@ -192,7 +192,8 @@ async function loadSettings() {
     $("budgetInput").value = settings.monthly_budget;
     $("tariffInput").value = settings.tariff_rate;
     $("thresholdInput").value = settings.wastage_threshold_w;
-    $("idleInput").value = settings.idle_timeout_minutes;
+    $("idleHoursInput").value = Math.floor(settings.idle_timeout_minutes / 60);
+    $("idleMinutesInput").value = settings.idle_timeout_minutes % 60;
 }
 
 async function saveSettings(event) {
@@ -202,7 +203,9 @@ async function saveSettings(event) {
         monthly_budget: Number($("budgetInput").value),
         tariff_rate: Number($("tariffInput").value),
         wastage_threshold_w: Number($("thresholdInput").value),
-        idle_timeout_minutes: Number($("idleInput").value)
+        idle_timeout_minutes:
+            Number($("idleHoursInput").value || 0) * 60 +
+            Number($("idleMinutesInput").value || 0)
     };
 
     if (Object.values(newSettings).some(v => !Number.isFinite(v) || v < 0)) {
@@ -210,10 +213,13 @@ async function saveSettings(event) {
         return;
     }
 
-    if (!Number.isInteger(newSettings.idle_timeout_minutes) ||
+    const idleHours = Number($("idleHoursInput").value);
+    const idleMinutes = Number($("idleMinutesInput").value);
+    if (!Number.isInteger(idleHours) || idleHours < 0 || idleHours > 24 ||
+        !Number.isInteger(idleMinutes) || idleMinutes < 0 || idleMinutes > 59 ||
         newSettings.idle_timeout_minutes < 1 ||
         newSettings.idle_timeout_minutes > 1440) {
-        showSettingsMessage("No-motion timeout must be between 1 and 1440 minutes.", true);
+        showSettingsMessage("Timeout must be between 1 minute and 24 hours. Enter hours from 0–24 and minutes from 0–59.", true);
         return;
     }
 
@@ -330,7 +336,6 @@ async function loadTodayReadings() {
     try {
         const rows = await fetchReadingsBetween(startISO, endISO);
         readings = rows.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-        historyPage = 0;
         await loadMotionHistory();
         updateHistory();
         await updateDashboard();
@@ -568,37 +573,153 @@ function updateWastageAlert() {
     alert.classList.toggle("hidden", idleDuration < required);
 }
 
+function getHistoryIntervalMilliseconds() {
+    const value = Math.max(1, Number(historyIntervalValue) || 1);
+    return value * (historyIntervalUnit === "hours" ? 60 : 1) * 60 * 1000;
+}
+
+function getHistoryIntervalLabel() {
+    const unit = historyIntervalUnit === "hours" ? "hour" : "minute";
+    return `${historyIntervalValue} ${unit}${Number(historyIntervalValue) === 1 ? "" : "s"}`;
+}
+
+function loadHistoryDisplayPreference() {
+    const valueInput = $("historyIntervalValue");
+    const unitInput = $("historyIntervalUnit");
+    const storageKey = `energyHistoryInterval:${currentUser.id}`;
+
+    try {
+        const saved = JSON.parse(localStorage.getItem(storageKey) || "null");
+        if (saved && Number.isFinite(Number(saved.value)) &&
+            Number(saved.value) >= 1 &&
+            ["minutes", "hours"].includes(saved.unit)) {
+            historyIntervalValue = Number(saved.value);
+            historyIntervalUnit = saved.unit;
+        }
+    } catch (error) {
+        console.warn("Could not load telemetry display preference:", error);
+    }
+
+    valueInput.value = historyIntervalValue;
+    unitInput.value = historyIntervalUnit;
+    valueInput.max = historyIntervalUnit === "hours" ? "24" : "1440";
+}
+
+function saveHistoryDisplayPreference() {
+    const value = Number($("historyIntervalValue").value);
+    const unit = $("historyIntervalUnit").value;
+    const maximum = unit === "hours" ? 24 : 1440;
+
+    if (!Number.isInteger(value) || value < 1 || value > maximum) {
+        $("historyIntervalValue").setCustomValidity(
+            `Enter a whole number between 1 and ${maximum}.`
+        );
+        $("historyIntervalValue").reportValidity();
+        return;
+    }
+
+    $("historyIntervalValue").setCustomValidity("");
+    historyIntervalValue = value;
+    historyIntervalUnit = unit;
+    $("historyIntervalValue").max = String(maximum);
+
+    try {
+        localStorage.setItem(
+            `energyHistoryInterval:${currentUser.id}`,
+            JSON.stringify({ value, unit })
+        );
+    } catch (error) {
+        console.warn("Could not save telemetry display preference:", error);
+    }
+
+    updateHistory();
+}
+
+function aggregateHistoryReadings() {
+    if (!readings.length) return [];
+
+    const [year, month, day] = currentISTDayKey.split("-").map(Number);
+    const dayStart = Date.parse(istMidnightISO(year, month - 1, day));
+    const intervalMs = getHistoryIntervalMilliseconds();
+    const buckets = new Map();
+
+    for (const reading of readings) {
+        const timestamp = new Date(reading.created_at).getTime();
+        if (!Number.isFinite(timestamp) || timestamp < dayStart) continue;
+
+        const bucketStart = dayStart +
+            Math.floor((timestamp - dayStart) / intervalMs) * intervalMs;
+
+        let bucket = buckets.get(bucketStart);
+        if (!bucket) {
+            bucket = {
+                bucketStart,
+                count: 0,
+                voltageTotal: 0,
+                currentTotal: 0,
+                powerTotal: 0,
+                energyTotal: 0,
+                motion: false
+            };
+            buckets.set(bucketStart, bucket);
+        }
+
+        bucket.count++;
+        bucket.voltageTotal += Number(reading.voltage || 0);
+        bucket.currentTotal += Number(reading.current || 0);
+        bucket.powerTotal += Number(reading.power || 0);
+        bucket.energyTotal += Number(reading.energy_kwh || 0);
+        bucket.motion = bucket.motion || reading.motion === true;
+    }
+
+    return [...buckets.values()]
+        .map(bucket => ({
+            ...bucket,
+            voltage: bucket.voltageTotal / bucket.count,
+            current: bucket.currentTotal / bucket.count,
+            power: bucket.powerTotal / bucket.count
+        }))
+        .sort((a, b) => b.bucketStart - a.bucketStart);
+}
+
 function updateHistory() {
     const body = $("historyBody");
     body.innerHTML = "";
 
-    const total = readings.length;
-    const totalPages = Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE));
-    historyPage = Math.min(historyPage, totalPages - 1);
+    const allBuckets = aggregateHistoryReadings();
+    const visibleBuckets = allBuckets.slice(0, 30);
+    const intervalLabel = getHistoryIntervalLabel();
 
-    $("historyCount").textContent = `${total.toLocaleString("en-IN")} reading(s)`;
-    $("historyPageLabel").textContent = `Page ${historyPage + 1} of ${totalPages}`;
-    $("historyPrev").disabled = historyPage <= 0;
-    $("historyNext").disabled = historyPage >= totalPages - 1;
-    $("historyDateLabel").textContent = `All readings recorded on ${formatCalendarDate(currentISTDayKey)} (IST).`;
+    $("historyCount").textContent =
+        `${visibleBuckets.length} interval(s) shown · ${intervalLabel}` +
+        (allBuckets.length > 30 ? ` · latest 30 of ${allBuckets.length}` : "");
+    $("historyDateLabel").textContent =
+        `Readings recorded on ${formatCalendarDate(currentISTDayKey)} (IST), grouped into ${intervalLabel} intervals.`;
 
-    if (!total) {
-        body.innerHTML = '<tr><td colspan="6">No readings recorded today.</td></tr>';
+    if (!readings.length) {
+        body.innerHTML = '<tr><td colspan="7">No readings recorded today.</td></tr>';
         return;
     }
 
-    const start = historyPage * HISTORY_PAGE_SIZE;
-    const pageRows = readings.slice(start, start + HISTORY_PAGE_SIZE);
+    if (!visibleBuckets.length) {
+        body.innerHTML = '<tr><td colspan="7">No readings available for the selected interval.</td></tr>';
+        return;
+    }
 
-    for (const reading of pageRows) {
+    for (const bucket of visibleBuckets) {
         const row = document.createElement("tr");
+        const endTime = Math.min(
+            bucket.bucketStart + getHistoryIntervalMilliseconds(),
+            Date.now()
+        );
         const values = [
-            formatTime(reading.created_at),
-            Number(reading.voltage || 0).toFixed(2) + " V",
-            Number(reading.current || 0).toFixed(3) + " A",
-            Number(reading.power || 0).toFixed(2) + " W",
-            reading.motion ? "Detected" : "Not detected",
-            Number(reading.energy_kwh || 0).toFixed(6) + " kWh"
+            `${formatTime(new Date(bucket.bucketStart))} – ${formatTime(new Date(endTime))}`,
+            bucket.count.toLocaleString("en-IN"),
+            bucket.voltage.toFixed(2) + " V",
+            bucket.current.toFixed(3) + " A",
+            bucket.power.toFixed(2) + " W",
+            bucket.motion ? "Detected" : "Not detected",
+            bucket.energyTotal.toFixed(6) + " kWh"
         ];
 
         for (const value of values) {
@@ -675,7 +796,7 @@ async function loadWastageHistory() {
     container.innerHTML = "";
 
     if (!data || data.length === 0) {
-        container.innerHTML = '<p class="empty-state">No energy wastage incidents have been recorded yet.</p>';
+        container.innerHTML = '<p class="empty-state">No energy wastage incidents recorded yet.</p>';
         return;
     }
 
@@ -768,7 +889,6 @@ function addIncomingReading(newReading) {
         firstReadingAt = newReading.created_at;
     }
 
-    historyPage = 0;
     renderCalendar();
     updateDashboard();
 }
@@ -854,19 +974,14 @@ async function initializeDashboard() {
         $("settingsForm").addEventListener("submit", saveSettings);
         $("logoutButton").addEventListener("click", logout);
 
-        $("historyPrev").addEventListener("click", () => {
-            if (historyPage > 0) {
-                historyPage--;
-                updateHistory();
-            }
-        });
-
-        $("historyNext").addEventListener("click", () => {
-            const maxPage = Math.max(0, Math.ceil(readings.length / HISTORY_PAGE_SIZE) - 1);
-            if (historyPage < maxPage) {
-                historyPage++;
-                updateHistory();
-            }
+        loadHistoryDisplayPreference();
+        $("historyIntervalValue").addEventListener("change", saveHistoryDisplayPreference);
+        $("historyIntervalUnit").addEventListener("change", () => {
+            const maximum = $("historyIntervalUnit").value === "hours" ? 24 : 1440;
+            const input = $("historyIntervalValue");
+            input.max = String(maximum);
+            if (Number(input.value) > maximum) input.value = String(maximum);
+            saveHistoryDisplayPreference();
         });
 
         await loadSettings();
