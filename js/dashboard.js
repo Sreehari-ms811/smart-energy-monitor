@@ -828,7 +828,7 @@ async function loadWastageHistory() {
         const email = document.createElement("p");
         email.className = "email-status";
         email.textContent = incident.email_sent_at
-            ? `Email alert accepted by Resend: ${formatDateTime(incident.email_sent_at)}${incident.recipient_email ? " · " + incident.recipient_email : ""}`
+            ? `Email sent:: ${formatDateTime(incident.email_sent_at)}${incident.recipient_email ? " · " + incident.recipient_email : ""}`
             : "Email alert: Not recorded as sent";
         details.appendChild(email);
 
