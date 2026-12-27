@@ -95,11 +95,18 @@
                     Wastage Power Threshold (W)
                     <input id="thresholdInput" type="number" min="0" step="1" value="20" required>
                 </label>
-                <label>
-                    No-Motion Timeout (minutes)
-                    <input id="idleInput" type="number" min="1" max="1440" step="1" value="15" required>
-                    <small class="input-help">Wastage is flagged after continuous inactivity. Minimum: 1 minute. Maximum: 24 hours.</small>
-                </label>
+
+                <div class="duration-setting">
+                    <span class="setting-label">No-Motion Timeout</span>
+                    <div class="duration-inputs">
+                        <label for="idleHoursInput">Hours</label>
+                        <input id="idleHoursInput" type="number" min="0" max="24" step="1" value="0" required>
+                        <label for="idleMinutesInput">Minutes</label>
+                        <input id="idleMinutesInput" type="number" min="0" max="59" step="1" value="15" required>
+                    </div>
+                    <small class="input-help">Set a duration from 1 minute up to 24 hours. For example, 1 hour and 30 minutes.</small>
+                </div>
+
                 <button type="submit">Save Settings</button>
             </form>
             <p id="settingsMessage" class="small-message"></p>
@@ -122,31 +129,42 @@
             <div class="section-heading">
                 <div>
                     <h2>Today's Telemetry History</h2>
-                    <p class="section-description" id="historyDateLabel">All readings recorded today (IST).</p>
+                    <p class="section-description" id="historyDateLabel">Today's readings grouped by time interval (IST).</p>
                 </div>
-                <span id="historyCount" class="timezone-note">0 readings</span>
+                <span id="historyCount" class="timezone-note">0 intervals</span>
             </div>
+
+            <div class="history-toolbar">
+                <div class="history-interval-control">
+                    <label for="historyIntervalValue">Group readings every</label>
+                    <div class="interval-input-row">
+                        <input id="historyIntervalValue" type="number" min="1" max="1440" step="1" value="1">
+                        <select id="historyIntervalUnit" aria-label="Telemetry interval unit">
+                            <option value="minutes" selected>Minutes</option>
+                            <option value="hours">Hours</option>
+                        </select>
+                    </div>
+                </div>
+                <p class="input-help">The latest 30 time intervals are shown. Original sensor readings remain unchanged.</p>
+            </div>
+
             <div class="table-wrap">
-                <table>
+                <table class="history-table">
                     <thead>
                         <tr>
-                            <th>Time (IST)</th>
-                            <th>Voltage</th>
-                            <th>Current</th>
-                            <th>Power</th>
+                            <th>Time Interval (IST)</th>
+                            <th>Samples</th>
+                            <th>Avg. Voltage</th>
+                            <th>Avg. Current</th>
+                            <th>Avg. Power</th>
                             <th>Motion</th>
                             <th>Energy Δ</th>
                         </tr>
                     </thead>
                     <tbody id="historyBody">
-                        <tr><td colspan="6">Loading readings...</td></tr>
+                        <tr><td colspan="7">Loading readings...</td></tr>
                     </tbody>
                 </table>
-            </div>
-            <div class="pagination">
-                <button id="historyPrev" type="button" class="secondary-button" disabled>Previous</button>
-                <span id="historyPageLabel">Page 1</span>
-                <button id="historyNext" type="button" class="secondary-button" disabled>Next</button>
             </div>
         </section>
     </main>
